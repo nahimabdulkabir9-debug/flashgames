@@ -12,7 +12,7 @@ import {
   getAuth, signInAnonymously, onAuthStateChanged, connectAuthEmulator,
 } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js';
 import {
-  getDatabase, ref, onValue, set, serverTimestamp, connectDatabaseEmulator,
+  getDatabase, ref, onValue, connectDatabaseEmulator,
 } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js';
 
 import { firebaseConfig, EMULATOR } from './config.js';
@@ -21,7 +21,7 @@ import { firebaseConfig, EMULATOR } from './config.js';
 // SDK version number lives in this one file only.
 export {
   ref, get, set, update, remove, onValue, off, onDisconnect,
-  serverTimestamp, runTransaction, child, push,
+  serverTimestamp, runTransaction, child,
 } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js';
 
 // Use the local emulator only on localhost AND when ?emulator=1 is in the URL.
