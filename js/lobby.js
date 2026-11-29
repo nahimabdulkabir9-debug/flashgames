@@ -12,7 +12,6 @@ import { el, mount, toast, showModal, copyText } from './ui.js';
 import { GAMES } from './games/registry.js';
 import { avatarEl } from './avatars.js';
 import { roomLink, MAX_PLAYERS_PER_ROOM } from './room.js';
-import { serverNow } from './firebase.js';
 
 /**
  * @param container where to draw
@@ -24,10 +23,7 @@ export function renderLobby(container, session, { onLeave }) {
   const me = session.room.players[session.uid];
   const hostUid = session.room.meta.hostUid;
   const link = roomLink(session.code);
-  const isPublic = session.room.meta.public === true;
   const chosen = GAMES.find((game) => game.id === session.room.meta.gameId);
-  const startAt = session.room.meta.startAt;
-  const secondsLeft = startAt ? Math.max(0, Math.ceil((startAt - serverNow()) / 1000)) : 0;
 
   // ---- Room code + sharing ----
   const shareText = `Join my ${APP_NAME} room! Code: ${session.code}\n${link}`;
@@ -57,11 +53,7 @@ export function renderLobby(container, session, { onLeave }) {
       el('span', { 'aria-hidden': 'true' }, session.code),
       el('span', { class: 'sr-only' }, `Room code ${session.code.split('').join(' ')}`)),
     el('div', { class: 'share-row' }, shareButtons),
-    el('p', { class: 'muted center' }, isPublic ? '🌍 Public: anyone can find this room' : '🔒 Private: code or link only'),
-    session.isHost ? el('button', {
-      class: 'btn secondary', type: 'button',
-      onclick: () => session.setPublic(!isPublic).catch(() => toast('Could not change the room type')),
-    }, isPublic ? 'Make private' : 'Make public') : null);
+    el('p', { class: 'muted center' }, '🔒 Private: only people you send the code or link to can join'));
 
   // ---- Player list ----
   const rows = players.map((p) => {
@@ -97,9 +89,7 @@ export function renderLobby(container, session, { onLeave }) {
           ? `Waiting for ${chosen.minPlayers - players.length} more player(s) to play ${chosen.name}…`
           : chosen.maxPlayers && players.length > chosen.maxPlayers
             ? `${chosen.name} works with up to ${chosen.maxPlayers} players. Remove ${players.length - chosen.maxPlayers} player(s) first.`
-            : startAt
-              ? `Starting ${chosen.emoji} ${chosen.name} in ${secondsLeft}s. More players can still join.`
-              : `Ready to start ${chosen.emoji} ${chosen.name}.`)
+            : `Ready to start ${chosen.emoji} ${chosen.name}. Tap Start when your friends are in.`)
         : el('p', { class: 'muted center' }, waitingFor.length
           ? `Waiting for ${waitingFor.length} player(s) to get ready…`
           : 'Everyone is ready!'),
@@ -117,7 +107,7 @@ export function renderLobby(container, session, { onLeave }) {
   } else {
     controls.append(
       el('p', { class: 'muted center' }, chosen
-        ? (startAt ? `Starting ${chosen.emoji} ${chosen.name} in ${secondsLeft}s…` : `Waiting for more players to join ${chosen.emoji} ${chosen.name}…`)
+        ? `The host will start ${chosen.emoji} ${chosen.name} when everyone is in.`
         : 'The host will start the game when everyone is ready.'),
       el('button', {
         class: `btn${me.ready ? ' secondary' : ''}`, type: 'button',

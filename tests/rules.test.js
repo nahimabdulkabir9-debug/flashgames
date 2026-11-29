@@ -347,3 +347,63 @@ test('stale public listings can be pruned by any signed-in player', async () => 
   });
   await assertFails(remove(ref(dbAs('stranger-uid'), `publicRooms/${ROOM}`)));
 });
+
+// ---------- Feedback and the owner-only admin page ----------
+const OWNER = 'owner-uid';
+
+async function makeOwner(uid = OWNER) {
+  await env.withSecurityRulesDisabled(async (context) => {
+    await set(ref(context.database(), `admins/${uid}`), true);
+  });
+}
+
+function feedbackWrite(uid, id, extra = {}) {
+  return {
+    [`feedback/${id}`]: {
+      uid, kind: 'idea', message: 'Add Ludo please', where: 'home', createdAt: serverTimestamp(), ...extra,
+    },
+    [`feedbackLimits/${uid}`]: serverTimestamp(),
+  };
+}
+
+test('a player can send feedback, but only once a minute', async () => {
+  const db = dbAs(GUEST);
+  await assertSucceeds(update(ref(db), feedbackWrite(GUEST, 'fb1', { name: 'Ade' })));
+  await assertFails(update(ref(db), feedbackWrite(GUEST, 'fb2')));
+});
+
+test('feedback must carry the sender uid, a valid kind and a sensible length', async () => {
+  const db = dbAs(GUEST);
+  await assertFails(update(ref(db), feedbackWrite(GUEST, 'a', { uid: HOST })));
+  await assertFails(update(ref(db), feedbackWrite(GUEST, 'b', { kind: 'spam' })));
+  await assertFails(update(ref(db), feedbackWrite(GUEST, 'c', { message: 'hi' })));
+  await assertFails(update(ref(db), feedbackWrite(GUEST, 'd', { message: 'x'.repeat(1001) })));
+  await assertFails(update(ref(db), feedbackWrite(GUEST, 'e', { extra: 'nope' })));
+  // Without the rate-limit stamp in the same write it is refused too.
+  await assertFails(set(ref(db, 'feedback/f'), {
+    uid: GUEST, kind: 'idea', message: 'Add Ludo please', where: 'home', createdAt: serverTimestamp(),
+  }));
+});
+
+test('players cannot read or change feedback; the owner can read and delete it', async () => {
+  await assertSucceeds(update(ref(dbAs(GUEST)), feedbackWrite(GUEST, 'fb1')));
+  await assertFails(get(ref(dbAs(GUEST), 'feedback')));
+  await assertFails(get(ref(dbAs(HOST), 'feedback/fb1')));
+  await assertFails(remove(ref(dbAs(GUEST), 'feedback/fb1')));
+  await assertFails(set(ref(dbAs(GUEST), 'feedback/fb1/message'), 'edited later'));
+  await makeOwner();
+  await assertSucceeds(get(ref(dbAs(OWNER), 'feedback')));
+  await assertSucceeds(remove(ref(dbAs(OWNER), 'feedback/fb1')));
+});
+
+test('only the owner can read visitor counts, and nobody can make themselves owner', async () => {
+  await assertSucceeds(set(ref(dbAs(GUEST), `siteVisits/2026-11-29/${GUEST}`), serverTimestamp()));
+  await assertFails(get(ref(dbAs(GUEST), 'siteVisits')));
+  await assertFails(set(ref(dbAs(GUEST), `admins/${GUEST}`), true));
+  await assertSucceeds(get(ref(dbAs(GUEST), `admins/${GUEST}`)));
+  await assertFails(get(ref(dbAs(GUEST), `admins/${OWNER}`)));
+  await makeOwner();
+  await assertSucceeds(get(ref(dbAs(OWNER), 'siteVisits')));
+  await assertSucceeds(get(ref(dbAs(OWNER), 'dailyPlayers')));
+  await assertFails(get(ref(env.unauthenticatedContext().database(), 'feedback')));
+});

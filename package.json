@@ -5,8 +5,8 @@
   "type": "module",
   "description": "Static party games site; npm is only needed for local Firebase rules tests.",
   "scripts": {
-    "test": "node --test tests/npat.test.js tests/spot-the-liar.test.js",
-    "test:rules": "node --test tests/rules.test.js"
+    "test": "node --test tests/npat.test.js tests/spot-the-liar.test.js tests/truth-or-dare.test.js",
+    "test:rules": "node --test --test-concurrency=1 tests/rules.test.js tests/truth-or-dare-rules.test.js"
   },
   "devDependencies": {
     "@firebase/rules-unit-testing": "^6.0.0",

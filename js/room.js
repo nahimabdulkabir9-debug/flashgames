@@ -15,7 +15,7 @@
 // =============================================================
 
 import {
-  db, signIn, serverNow, serverTimeReady, ref, get, set, update, remove, runTransaction, onValue, onDisconnect, serverTimestamp,
+  db, signIn, serverNow, ref, get, set, update, remove, runTransaction, onValue, onDisconnect, serverTimestamp,
   isPermissionDenied,
 } from './firebase.js';
 
@@ -68,7 +68,9 @@ export function roomLink(code) {
 }
 
 /** Create a room and return its code. */
-export async function createRoom(profile, { isPublic = false, gameId = '' } = {}) {
+// Every room is private: only people who get the code or link from a player
+// can join. (Public rooms, the public list and Quick play were removed.)
+export async function createRoom(profile, { gameId = '' } = {}) {
   const uid = await signIn();
   for (let attempt = 0; attempt < 5; attempt++) {
     const code = randomCode();
@@ -84,7 +86,7 @@ export async function createRoom(profile, { isPublic = false, gameId = '' } = {}
           hostUid: uid,
           createdAt: serverTimestamp(),
           status: 'lobby',
-          public: Boolean(isPublic),
+          public: false,
           ...(gameId ? { gameId } : {}),
         },
         [`rooms/${code}/slots/1`]: uid,
@@ -99,14 +101,6 @@ export async function createRoom(profile, { isPublic = false, gameId = '' } = {}
 
     try {
       await set(ref(db, `rooms/${code}/players/${uid}`), newPlayer(profile, '1'));
-      // List a public room straight away, so a friend who taps Play Now a moment
-      // later can find it. (The room session keeps this listing fresh afterwards.)
-      if (isPublic) {
-        await set(ref(db, `publicRooms/${code}`), {
-          hostName: profile.name, avatar: profile.avatar, players: 1,
-          ...(gameId ? { gameId } : {}), updatedAt: serverTimestamp(),
-        }).catch(() => {});
-      }
       return code;
     } catch (err) {
       // Don't leave a room shell behind if the player write failed.
@@ -281,15 +275,12 @@ export class RoomSession {
       this.handleRemoved(kicked ? 'The host removed you from the room.' : 'You are no longer in this room.');
     });
     this.unsubscribers.push(stopRoom);
-    // Heartbeat: keep our own presence and public listing fresh, and re-run
+    // Heartbeat: keep our own presence fresh, and re-run
     // host promotion even if the room snapshot did not change.
     this.beat = setInterval(() => {
       if (this.left) return;
       update(this.meRef, { online: true, lastSeen: serverTimestamp() }).catch(() => {});
       if (this.room) this.checkHost();
-      if (this.listedKey && this.isHost) {
-        update(ref(db, `publicRooms/${this.code}`), { updatedAt: serverTimestamp() }).catch(() => {});
-      }
     }, PRESENCE_BEAT_MS);
   }
 
@@ -334,39 +325,15 @@ export class RoomSession {
     }, wait);
   }
 
-  // ---------- Public listing ----------
-  // The host keeps rooms/publicRooms/<CODE> up to date while the room is
-  // public and still in the lobby. It disappears when the host disconnects.
+  // ---------- Old public listings ----------
+  // Public rooms were removed. A room created by an older version may still
+  // have a listing, so the host deletes it once and never lists the room again.
   async syncPublic() {
-    if (!this.isHost || this.left) return;
-    const { meta, players } = this.room;
+    if (!this.isHost || this.left || this.listedKey === 'cleared') return;
+    this.listedKey = 'cleared';
     const entry = ref(db, `publicRooms/${this.code}`);
-    if (!(meta.public === true && meta.status === 'lobby')) {
-      // Remove unconditionally: a refresh may have lost listedKey. This is
-      // harmless when the entry does not exist.
-      this.listedKey = null;
-      await onDisconnect(entry).cancel().catch(() => {});
-      await remove(entry).catch(() => {});
-      return;
-    }
-    const me = players[this.uid];
-    if (!me) return; // removed while a public-listing update was in flight
-    const key = `${meta.gameId || ''}|${Object.keys(players).length}|${me.name}|${me.avatar}`;
-    if (key === this.listedKey) return;
-    try {
-      await set(entry, {
-        hostName: me.name,
-        avatar: me.avatar,
-        players: Object.keys(players).length,
-        ...(meta.gameId ? { gameId: meta.gameId } : {}),
-        updatedAt: serverTimestamp(),
-      });
-      // A failed onDisconnect registration must not disable the heartbeat.
-      await onDisconnect(entry).remove().catch(() => {});
-      this.listedKey = key;
-    } catch (err) {
-      if (!isPermissionDenied(err)) console.warn('Public room listing failed', err);
-    }
+    await onDisconnect(entry).cancel().catch(() => {});
+    await remove(entry).catch(() => {});
   }
 
   /** Host only: start a game from the registry. */
@@ -397,16 +364,6 @@ export class RoomSession {
       [`liarSecrets/${this.code}`]: null,
       [`liarAssignments/${this.code}`]: null,
     });
-  }
-
-  /** Host only: set (or clear, with null) the moment the chosen game starts by itself. */
-  setStartAt(value) {
-    return update(ref(db, this.path('meta')), { startAt: value });
-  }
-
-  /** Host only: make the room public or private. */
-  setPublic(value) {
-    return update(ref(db, this.path('meta')), { public: Boolean(value) });
   }
 
   // ---------- Actions ----------
@@ -483,96 +440,4 @@ export class RoomSession {
     this.stopPresence = null;
     this.started = false;
   }
-}
-
-// ---------- Public rooms ----------
-const FRESH_MS = 90000; // hide listings whose host has not refreshed them for 90 s
-const STALE_MS = 120000; // rules allow anyone to delete listings this old
-let timeReady = false;
-serverTimeReady.then(() => { timeReady = true; });
-
-function allPublicRooms(value) {
-  return Object.entries(value || {}).map(([code, r]) => ({ code, ...r }));
-}
-function isFresh(room) {
-  return !timeReady || serverNow() - (room.updatedAt || 0) < FRESH_MS;
-}
-function pruneStale(rooms) {
-  if (!timeReady) return; // a wrong phone clock must never delete live rooms
-  rooms
-    .filter((r) => serverNow() - (r.updatedAt || 0) >= STALE_MS)
-    .forEach((r) => remove(ref(db, `publicRooms/${r.code}`)).catch(() => {}));
-}
-function openRooms(rooms, maxPlayers = MAX_PLAYERS_PER_ROOM) {
-  return rooms
-    .filter((r) => isFresh(r) && r.players < Math.min(maxPlayers, MAX_PLAYERS_PER_ROOM))
-    .sort((a, b) => b.updatedAt - a.updatedAt);
-}
-function freshRooms(value) {
-  const all = allPublicRooms(value);
-  pruneStale(all);
-  return openRooms(all);
-}
-
-/** Live list of open public rooms. Returns a function that stops listening. */
-export function watchPublicRooms(callback) {
-  let last = [];
-  return onValue(ref(db, 'publicRooms'), (snap) => {
-    last = freshRooms(snap.val());
-    callback(last);
-  }, (err) => {
-    console.warn('Public room list lost connection', err);
-    callback(last); // keep the last good list instead of flashing "No rooms"
-  });
-}
-
-/** Join a random open public room, or start a new public one if none is open. */
-export async function quickPlay(profile, gameId = '', maxPlayers = MAX_PLAYERS_PER_ROOM) {
-  await signIn();
-  // Look for a public lobby that is waiting for this same game (or, with no
-  // game chosen, any open lobby). Only if none exists do we open a new room.
-  // Without this, two people tapping Play Now would each get a private room
-  // and never meet. app.js starts the game when enough players have arrived.
-  let listed = [];
-  try {
-    listed = allPublicRooms((await get(ref(db, 'publicRooms'))).val());
-  } catch (err) {
-    console.warn('Could not read the public room list', err);
-  }
-  const wanted = gameId ? listed.filter((r) => r.gameId === gameId) : listed;
-  const open = openRooms(wanted, maxPlayers).sort((a, b) => b.players - a.players);
-  for (const pick of open) {
-    try { return await joinRoom(pick.code, profile); } catch { /* full or closed: try the next one */ }
-  }
-  // Nobody was waiting. Pause a moment and look again: someone who tapped at the
-  // same instant may have just opened a room.
-  await new Promise((resolve) => setTimeout(resolve, 300 + Math.random() * 700));
-  try {
-    const again = openRooms(allPublicRooms((await get(ref(db, 'publicRooms'))).val())
-      .filter((r) => !gameId || r.gameId === gameId), maxPlayers);
-    for (const pick of again) {
-      try { return await joinRoom(pick.code, profile); } catch { /* try the next one */ }
-    }
-  } catch (err) {
-    console.warn('Could not re-check the public room list', err);
-  }
-  const code = await createRoom(profile, { isPublic: true, ...(gameId ? { gameId } : {}) });
-  if (!gameId) return code;
-  // Two people can still open a room in the same instant. Wait briefly, and if
-  // another room for this game has a lower code, move into it (the higher code
-  // gives way, so both players always end up together).
-  await new Promise((resolve) => setTimeout(resolve, 1500));
-  try {
-    const rivals = openRooms(allPublicRooms((await get(ref(db, 'publicRooms'))).val())
-      .filter((r) => r.gameId === gameId && r.code < code), maxPlayers);
-    if (rivals.length) {
-      await remove(ref(db, `publicRooms/${code}`)).catch(() => {});
-      await remove(ref(db, `rooms/${code}`));
-      try { return await joinRoom(rivals[0].code, profile); } catch { /* fall through */ }
-      return createRoom(profile, { isPublic: true, gameId });
-    }
-  } catch (err) {
-    console.warn('Could not merge with another room', err);
-  }
-  return code;
 }
