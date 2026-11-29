@@ -1,0 +1,38 @@
+<!doctype html>
+<!--
+  admin.html — the owner-only dashboard: feedback and daily numbers.
+  Anyone can open this address, but the data is locked by Firebase
+  security rules: only an account listed under /admins in the
+  database can read it. See PROGRESS.md, "Admin page".
+-->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="theme-color" content="#5b4bdb">
+  <title>FlashGames admin</title>
+  <link rel="icon" href="./icons/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="./css/style.css">
+  <link rel="stylesheet" href="./css/feedback.css">
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="./" aria-label="Back to the games">
+      <span class="logo" aria-hidden="true">⚡</span>
+      <span>FlashGames admin</span>
+    </a>
+    <div class="topbar-actions">
+      <button id="theme-btn" class="icon-btn" type="button" aria-label="Switch light or dark mode">🌓</button>
+    </div>
+  </header>
+
+  <main id="app" class="admin">
+    <p class="muted center">Loading…</p>
+  </main>
+
+  <div id="toast" class="toast" role="status"></div>
+  <noscript>This page needs JavaScript switched on.</noscript>
+  <script type="module" src="./js/admin.js"></script>
+</body>
+</html>

@@ -1,0 +1,47 @@
+/* =============================================================
+   feedback.css — the feedback popup and the owner-only admin page.
+   Uses the colour tokens from style.css, so dark mode just works.
+   ============================================================= */
+
+.chip-row { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 12px; }
+.small { font-size: 0.85rem; }
+
+.feedback-text {
+  width: 100%;
+  min-height: 120px;
+  padding: 12px;
+  border: 1.5px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface-2);
+  color: var(--text);
+  font: inherit;
+  resize: vertical;
+}
+.feedback-text:focus { outline: 2px solid var(--primary); outline-offset: 1px; }
+.feedback-name { display: flex; align-items: center; gap: 8px; margin-top: 4px; }
+.feedback-name input { width: 20px; height: 20px; }
+
+/* ---------- Admin page ---------- */
+.admin { max-width: 960px; margin: 0 auto; padding: 0 16px 40px; }
+.admin .card h2 { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.admin-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 12px; margin-bottom: 16px; }
+.admin-tile { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px 16px; }
+.admin-tile .num { display: block; font-size: 2rem; font-weight: 800; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.admin-tile .label { color: var(--muted); font-size: 0.9rem; }
+
+.admin-table-wrap { overflow-x: auto; }
+.admin-table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.admin-table th, .admin-table td { padding: 8px 10px; border-bottom: 1px solid var(--border); text-align: left; white-space: nowrap; }
+.admin-table th { color: var(--muted); font-size: 0.85rem; font-weight: 600; }
+.admin-table td.n, .admin-table th.n { text-align: right; }
+
+.fb-list { display: grid; gap: 10px; }
+.fb-item { border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px; background: var(--surface-2); }
+.fb-meta { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; color: var(--muted); font-size: 0.85rem; margin-bottom: 6px; }
+.fb-kind { font-weight: 700; color: var(--text); }
+.fb-msg { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; }
+.fb-item .btn { width: auto; min-height: 36px; padding: 4px 12px; font-size: 0.85rem; margin-left: auto; }
+.admin-filters { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+.admin-uid { font-family: ui-monospace, Menlo, monospace; word-break: break-all; background: var(--surface-2); padding: 8px 10px; border-radius: 8px; }
+.admin-row { display: flex; flex-wrap: wrap; gap: 10px; }
+.admin-row .btn { width: auto; }

@@ -57,11 +57,8 @@ let statsModule;  // stats.js
 let running = null; // the game on screen: { id, game }
 let activeSession = null;
 let leaving = false;
-let stopPublic = null; // stops the public-room list when we leave the home screen
 let stopStats = null; // stops the live online/played-today counters
 let stopConnection = null;
-let serverNow = () => Date.now();
-const AUTO_START_MS = 10000; // lobby countdown once enough players are in
 let presenceUid = null;
 const playedTodayKeys = new Set(); // avoid rewriting the same day/game over and over
 
@@ -97,7 +94,6 @@ function showFatal(message) {
 }
 
 function clearScreens() {
-  stopPublic?.(); stopPublic = null;
   stopStats?.(); stopStats = null;
 }
 
@@ -129,7 +125,6 @@ async function start() {
       import('./firebase.js'), import('./room.js'), import('./stats.js'),
     ]);
     const { signIn, onConnectionChange, recordVisit } = fb;
-    serverNow = fb.serverNow;
     statsModule = stats;
     [homeModule, lobbyModule, gamesModule] = await Promise.all([
       import('./home.js'), import('./lobby.js'), import('./games/registry.js'),
@@ -195,11 +190,9 @@ function showHome(invitedCode, uid, room) {
   const { renderHome } = homeModule;
   renderHome(app, {
     invitedCode,
-    onCreate: async (profile, options) =>
-      enterRoom(await room.createRoom(profile, options), uid, room, options?.gameId || ''),
-    onQuick: async (profile, gameId) =>
-      enterRoom(await room.quickPlay(profile, gameId, gamesModule.getGame(gameId)?.maxPlayers), uid, room, gameId || ''),
-    watchPublic: (callback) => { stopPublic?.(); stopPublic = room.watchPublicRooms(callback); },
+    // Play Now on a game card opens a new private room with that game picked.
+    // Nobody else joins unless the host shares the code or link with them.
+    onCreate: async (profile, options) => enterRoom(await room.createRoom(profile, options), uid, room),
     watchStats: (callback) => {
       stopStats?.();
       stopStats = statsModule?.watchSiteStats(callback) || null;
@@ -262,7 +255,7 @@ function showRoom(session, r, onLeave) {
   }
 }
 
-function enterRoom(code, uid, room, selectedGameId = '') {
+function enterRoom(code, uid, room) {
   // Never let two sessions fight over presence, listeners or host timers.
   activeSession?.stop();
   activeSession = null;
@@ -273,16 +266,9 @@ function enterRoom(code, uid, room, selectedGameId = '') {
   setRoomInUrl(code);
   mount(app, el('p', { class: 'muted center' }, `Joining room ${code}…`));
 
-  // A game picked on the homepage is stored in the room meta, so it survives
-  // a refresh. The host starts it as soon as enough players have joined.
-  let autoStarted = false;
-  let autoStartGameId = selectedGameId;
-  let lastStatus = '';
-
   const session = new room.RoomSession(code, uid, {
     onUpdate: (r) => {
       if (leaving) return;
-      maybeAutoStart(r);
       showRoom(session, r, () => leave());
     },
     onRemoved: (reason) => {
@@ -297,50 +283,8 @@ function enterRoom(code, uid, room, selectedGameId = '') {
   });
   activeSession = session;
 
-  // The lobby needs a ticking clock for the start countdown.
-  const lobbyClock = setInterval(() => {
-    if (leaving || !session.room) return;
-    maybeAutoStart(session.room);
-    if (session.room.meta.status === 'lobby' && session.room.meta.startAt) showRoom(session, session.room, () => leave());
-  }, 1000);
-  session.unsubscribers.push(() => clearInterval(lobbyClock));
-
-  let startAtPending = false;
-  function writeStartAt(value) {
-    if (startAtPending) return;
-    startAtPending = true;
-    session.setStartAt(value).catch((err) => console.warn('Could not set the start time', err))
-      .finally(() => { startAtPending = false; });
-  }
-  function maybeAutoStart(r) {
-    if (lastStatus === 'playing' && r.meta.status === 'lobby') autoStarted = false;
-    lastStatus = r.meta.status;
-    if (autoStarted || !session.isHost || r.meta.status !== 'lobby') return;
-    const gameId = r.meta.gameId || autoStartGameId;
-    const game = gameId ? gamesModule.getGame(gameId) : null;
-    if (!game) { if (r.meta.startAt) writeStartAt(null); return; }
-    // Offline players must not count towards a minimum player requirement.
-    const count = session.playerList().filter((p) => p.online !== false && !p.isBot).length;
-    if (count < game.minPlayers || (game.maxPlayers && count > game.maxPlayers)) {
-      if (r.meta.startAt) writeStartAt(null);
-      return;
-    }
-    // Enough players: count down so friends who are still joining are not locked
-    // out. A full room, or the host tapping Start, begins straight away.
-    const full = count >= Math.min(game.maxPlayers || 16, 16);
-    if (!full) {
-      if (!r.meta.startAt) { writeStartAt(serverNow() + AUTO_START_MS); return; }
-      if (serverNow() < r.meta.startAt) return;
-    }
-    autoStarted = true;
-    autoStartGameId = '';
-    session.startGame(game.id).catch((err) => {
-      console.warn('Could not start the selected game', err);
-      autoStarted = false;
-      autoStartGameId = game.id;
-    });
-  }
-
+  // Games never start by themselves: the host taps Start in the lobby once
+  // the friends they invited are in.
   async function leave() {
     if (leaving) return;
     leaving = true;

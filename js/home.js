@@ -4,16 +4,19 @@
 //
 // It doesn't talk to Firebase itself. It calls the callbacks app.js
 // provides: onCreate(profile, options), onJoin(code, profile),
-// onQuick(profile, gameId), watchPublic(callback), watchStats(callback).
+// watchStats(callback).
+//
+// Every room is private. Strangers are never matched together: you only
+// play with people who got your code or link.
 // =============================================================
 
 import { APP_TAGLINE } from './config.js';
 import { el, mount } from './ui.js';
 import { checkNickname, NAME_MAX } from './filter.js';
-import { normalizeCode, isValidCode, MAX_PLAYERS_PER_ROOM } from './room.js';
+import { normalizeCode, isValidCode } from './room.js';
 import { load, save } from './storage.js';
 import { AVATAR_IDS, avatarEl } from './avatars.js';
-import { GAMES, CATEGORIES, getGame } from './games/registry.js';
+import { GAMES, CATEGORIES } from './games/registry.js';
 
 export const AVATARS = AVATAR_IDS;
 const OLD_EMOJI_AVATARS = [
@@ -33,14 +36,12 @@ function sectionHead(title, subtitle) {
  * Draw the home screen.
  * @param container   where to draw
  * @param invitedCode a room code from a ?room= link, or ''
- * @param onCreate    async (profile, options) => {}
+ * @param onCreate    async (profile, { gameId }) => {}
  * @param onJoin      async (code, profile) => {}
- * @param onQuick     async (profile, gameId) => {}
- * @param watchPublic (rooms) => {} listener setup
  * @param watchStats  ({ online, playedToday }) => {} listener setup
  */
 export function renderHome(container, {
-  invitedCode = '', onCreate, onJoin, onQuick, watchPublic, watchStats,
+  invitedCode = '', onCreate, onJoin, watchStats,
 }) {
   const saved = load('profile', {});
   const oldIndex = OLD_EMOJI_AVATARS.indexOf(saved.avatar);
@@ -102,8 +103,7 @@ export function renderHome(container, {
   }
 
   // Disable every action button while Firebase is working, so double taps
-  // don't create two rooms or start two games. The module-level flag also
-  // survives a live public-list re-render replacing the clicked button.
+  // don't create two rooms or start two games.
   let actionBusy = false;
   async function busy(button, task) {
     if (actionBusy) return;
@@ -129,7 +129,7 @@ export function renderHome(container, {
     class: 'btn', type: 'button', 'data-busy': 'true',
     onclick: () => {
       const profile = readProfile();
-      if (profile) busy(createBtn, () => onCreate(profile, { isPublic }));
+      if (profile) busy(createBtn, () => onCreate(profile, {}));
     },
   }, '🎉 Create a room');
   nameInput.addEventListener('keydown', (e) => {
@@ -153,54 +153,6 @@ export function renderHome(container, {
     },
   }, 'Join');
   codeInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') joinBtn.click(); });
-
-  // ---- Room type: private or public ----
-  let isPublic = false;
-  const typeNote = el('p', { class: 'muted center' }, 'Only people with your code or link can join.');
-  const typeBtns = [['🔒 Private', false], ['🌍 Public', true]].map(([label, value]) => el('button', {
-    type: 'button', class: `seg-btn${value ? '' : ' selected'}`,
-    'aria-pressed': value ? 'false' : 'true',
-    onclick: () => {
-      isPublic = value;
-      typeBtns.forEach((b, i) => {
-        const on = (i === 1) === value;
-        b.classList.toggle('selected', on);
-        b.setAttribute('aria-pressed', String(on));
-      });
-      typeNote.textContent = value ? 'Anyone can find and join from the public list.' : 'Only people with your code or link can join.';
-    },
-  }, label));
-  const typeRow = el('div', { class: 'stack' },
-    el('div', { class: 'seg', role: 'group', 'aria-label': 'Room type' }, typeBtns), typeNote);
-
-  // ---- Public rooms list + Quick play ----
-  const quickBtn = el('button', {
-    class: 'btn secondary', type: 'button', 'data-busy': 'true',
-    onclick: () => { const profile = readProfile(); if (profile) busy(quickBtn, () => onQuick(profile)); },
-  }, '⚡ Quick play');
-  const publicList = el('ul', { class: 'player-list' }, el('li', { class: 'muted' }, 'Looking for rooms…'));
-  const publicCard = el('section', { class: 'card stack' }, el('h2', {}, '🌍 Public rooms'), publicList, quickBtn);
-  // The invited view hides the public list, so don't leave a listener running
-  // just to update a card that is not on screen.
-  if (watchPublic && !invitedCode) {
-    watchPublic((rooms) => {
-      publicList.replaceChildren(...(rooms.length ? rooms.map((r) => {
-        const game = getGame(r.gameId);
-        const joinMini = el('button', {
-          class: 'btn join-mini', type: 'button', 'data-busy': 'true',
-          onclick: () => { const p = readProfile(); if (p) busy(joinMini, () => onJoin(r.code, p)); },
-        }, 'Join');
-        return el('li', { class: 'player' },
-          el('span', { class: 'player-avatar', 'aria-hidden': 'true' }, avatarEl(r.avatar, 44)),
-          el('span', { class: 'player-name' }, `${r.hostName}'s room`),
-          el('span', { class: 'player-status' },
-            `${game ? `${game.emoji} ${game.shortName}` : 'Open room'} · ${r.players}/${MAX_PLAYERS_PER_ROOM}`),
-          joinMini);
-      }) : [el('li', { class: 'muted' }, 'No public rooms right now. Create one!')]));
-      // A snapshot can arrive mid-join; keep buttons disabled until it finishes.
-      if (actionBusy) container.querySelectorAll('[data-busy]').forEach((b) => { b.disabled = true; });
-    });
-  }
 
   // ---- Live site counters ----
   const onlineNumber = el('strong', { class: 'stat-number' }, '–');
@@ -240,7 +192,7 @@ export function renderHome(container, {
 
   const createCard = el('section', { class: 'card stack' },
     invitedCode ? el('p', { class: 'muted' }, 'Or start your own room:') : el('h2', {}, 'Start a room'),
-    typeRow,
+    el('p', { class: 'muted' }, '🔒 Only people you send the code or link to can join.'),
     createBtn);
 
   // ---- Game catalog ----
@@ -248,7 +200,7 @@ export function renderHome(container, {
     const playBtn = el('button', {
       class: 'btn play-btn', type: 'button', 'data-busy': 'true',
       'aria-label': `Play ${game.name} now`,
-      onclick: () => { const profile = readProfile(); if (profile) busy(playBtn, () => onQuick(profile, game.id)); },
+      onclick: () => { const profile = readProfile(); if (profile) busy(playBtn, () => onCreate(profile, { gameId: game.id })); },
     }, '▶️ Play Now');
     return el('article', { class: `game-card accent-${game.accent}${featured ? ' featured' : ''}` },
       el('div', { class: 'game-card-top' },
@@ -263,7 +215,7 @@ export function renderHome(container, {
   }
 
   const featuredSection = el('section', { class: 'games-section' },
-    sectionHead('🔥 Featured games', 'The crowd favourites. Tap Play Now to start a public room.'),
+    sectionHead('🔥 Featured games', 'The crowd favourites. Tap Play Now, then invite your friends.'),
     el('div', { class: 'featured-grid' },
       GAMES.filter((game) => game.featured).map((game) => gameCard(game, true))));
 
@@ -299,7 +251,6 @@ export function renderHome(container, {
       el('div', { class: 'home-side' },
         invitedCode ? joinCard : profileCard,
         invitedCode ? profileCard : createCard,
-        invitedCode ? createCard : joinCard,
-        invitedCode ? null : publicCard),
+        invitedCode ? createCard : joinCard),
       el('div', { class: 'home-main' }, featuredSection, allGamesSection)));
 }

@@ -1,13 +1,18 @@
-// registry.js: the list of games. To add a game, import it and add it to GAMES.
+// registry.js: the list of games. To add a game (full guide in GAMES.md):
+//   1. Make js/games/<your-game>.js (copy truth-or-dare.js as a starting point).
+//   2. Import it below and add it to the GAMES list. That's it: it appears on
+//      the homepage, in the lobby's game picker and works with Play Now.
 // A game is { id, name, emoji, blurb, minPlayers, maxPlayers, create(container, session, api) }
 // where create() returns { update(room), destroy() }.
 //
-// The extra display fields below (category, time, accent, featured) are used
-// by the homepage cards. Keeping them here avoids changing game logic.
+// Homepage card fields (category, shortName, players, time, accent, featured)
+// can live in the game file itself, like truth-or-dare.js does. The DETAILS
+// table below holds them for the older games.
 import pictionary from './pictionary.js';
 import wordCookies from './wordcookies.js';
 import npat from './npat.js';
 import spotTheLiar from './spot-the-liar.js';
+import truthOrDare from './truth-or-dare.js';
 
 const DETAILS = {
   pictionary: {
@@ -28,7 +33,7 @@ const DETAILS = {
   },
 };
 
-export const GAMES = [pictionary, wordCookies, npat, spotTheLiar]
+export const GAMES = [truthOrDare, pictionary, wordCookies, npat, spotTheLiar]
   .map((game) => ({ ...game, ...(DETAILS[game.id] || {}) }));
 
 export const CATEGORIES = ['All', ...new Set(GAMES.map((game) => game.category))];
